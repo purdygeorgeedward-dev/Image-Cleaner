@@ -1,0 +1,34 @@
+name: Publish signed preview
+on:
+  push:
+    branches: [apk-downloads]
+    paths:
+      - 'Image-Cleaner-0.1.0-preview.apk'
+      - '.github/workflows/publish-preview.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'purdygeorgeedward-dev/Image-Cleaner'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the signed preview and its certificate
+        run: |
+          apk=Image-Cleaner-0.1.0-preview.apk
+          sha256sum --check "$apk.sha256"
+          echo "5106e5d358b9119b2993283fa34f62ddd3a283b7e15cfd95a1fdae96fef739a2  $apk" | sha256sum --check
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest: c706853f7902f8d03a2217ac8a1fa7b07538bd038f3abfb7f456c2421ebf32c8' "$RUNNER_TEMP/certs.txt"
+      - name: Attach APK and checksum to the source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0-preview --verify-tag --prerelease \
+            --title 'Image Cleaner 0.1.0 preview for Android' --notes-file README.md \
+            Image-Cleaner-0.1.0-preview.apk Image-Cleaner-0.1.0-preview.apk.sha256
