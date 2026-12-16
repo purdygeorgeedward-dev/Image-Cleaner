@@ -1,0 +1,43 @@
+name: Android build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Ensure Android SDK 35 is installed
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Run unit tests, lint and compile
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleRelease
+      - name: Upload unsigned release for offline signing
+        uses: actions/upload-artifact@v6
+        with:
+          name: image-cleaner-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-reports
+          path: app/build/reports/
+          if-no-files-found: ignore

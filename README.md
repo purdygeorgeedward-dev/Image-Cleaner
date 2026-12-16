@@ -1,5 +1,7 @@
 # Image Cleaner
 
+[Download the signed Android preview APK](https://github.com/purdygeorgeedward-dev/Image-Cleaner/releases/download/v0.1.0-preview/Image-Cleaner-0.1.0-preview.apk) · [Release notes and checksum](https://github.com/purdygeorgeedward-dev/Image-Cleaner/releases/tag/v0.1.0-preview)
+
 An Android 11+ gallery for finding photos and videos, understanding where they came from, checking for copies and deciding what to keep. This is an early preview. Test with disposable files first and keep an independent backup of anything important.
 
 > **Deletion disclaimer**
@@ -32,6 +34,8 @@ Vault data lives in private no-backup storage. A separate Android Keystore AES k
 **Keep a separate backup.** Anyone with the device credential can unlock the vault. Uninstalling, clearing app data, resetting the screen lock or losing the device can make files unrecoverable. There is no password reset or cloud recovery. This custom file format has not had an independent security audit. Do not entrust the only copy of a file to a preview.
 
 ## Build and test
+
+[GitHub Actions](https://github.com/purdygeorgeedward-dev/Image-Cleaner/actions/workflows/android.yml) runs tests and lint and produces an unsigned release for offline signing. For installation, use the signed APK in Releases. The private signing key stays outside GitHub.
 
 Use JDK 17 or 21, Android SDK platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` or configure the SDK path in Android Studio.
 
