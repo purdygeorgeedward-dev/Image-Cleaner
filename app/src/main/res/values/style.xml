@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Image Cleaner</string>
+    <string name="quality">Quality %1$d%%</string>
+    <style name="Theme.ImageCleaner" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101517</item>
+        <item name="android:colorAccent">#9FE5C4</item>
+        <item name="android:colorControlHighlight">#3346D4B0</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+    </style>
+</resources>
