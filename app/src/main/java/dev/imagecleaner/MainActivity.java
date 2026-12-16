@@ -10,7 +10,7 @@ import android.view.inputmethod.*;
 import android.widget.*;
 import java.util.*;
 
-public final class MainActivity extends Screen {
+public final class MainActivity extends MediaScreen {
     private static final int PICK = 20, TREE = 21, ACCESS = 22;
     private static final String[] TABS = {"Library", "Folders", "Copies", "Vault"};
     private static final int[] ICONS = {R.drawable.gallery, R.drawable.folder,
@@ -19,6 +19,7 @@ public final class MainActivity extends Screen {
     private static final String[] TYPE = {"All media", "Photos", "Videos", "Thumbnail folders"};
     private Library.Index index = new Library.Index();
     private MediaGrid grid;
+    private FileActions actions;
     private LinearLayout navigation, empty, header;
     private EditText search;
     private TextView heading, summary;
@@ -28,12 +29,13 @@ public final class MainActivity extends Screen {
     private List<MediaItem> selected;
     private Copies.Result duplicates;
     private CancellationSignal scan;
-    private boolean ready;
+    private boolean ready, compact;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        compact = getResources().getConfiguration().screenHeightDp < 480;
         header = row();
-        pad(header, 8, 6);
+        pad(header, 8, compact ? 0 : 6);
         root.addView(header);
         search = new EditText(this);
         search.setHint("File, folder, format or app");
@@ -48,12 +50,12 @@ public final class MainActivity extends Screen {
             public void afterTextChanged(Editable s) { display(true); }
         });
         LinearLayout tools = row();
-        pad(tools, 16, 4);
+        pad(tools, 16, compact ? 0 : 4);
         LinearLayout stats = column();
         heading = single("Library", 25, TEXT);
         stats.addView(heading);
         summary = label("", 13, MUTED);
-        stats.addView(summary);
+        if (!compact) stats.addView(summary);
         fill(tools, stats);
         tools.addView(tool(R.drawable.sort, "Filter and sort", this::sort));
         gap(tools, 6);
@@ -62,7 +64,7 @@ public final class MainActivity extends Screen {
         loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loading.setIndeterminate(true);
         root.addView(loading, MATCH, dp(8));
-        grid = new MediaGrid(this);
+        grid = new MediaGrid(this, this::selectionChanged);
         empty = column();
         empty.setGravity(Gravity.CENTER);
         pad(empty, 28, 16);
@@ -73,6 +75,7 @@ public final class MainActivity extends Screen {
         content.addView(grid);
         content.addView(placeholder);
         fill(root, content);
+        actions = new FileActions(this, false, () -> act(false), () -> act(true));
         navigation = row();
         navigation.setBackgroundColor(PANEL);
         root.addView(navigation);
@@ -102,6 +105,40 @@ public final class MainActivity extends Screen {
         else if (Intent.ACTION_VIEW.equals(intent.getAction())) inspect(intent.getData());
     }
 
+    private void act(boolean hide) {
+        List<MediaItem> files = grid.selection();
+        if (files.isEmpty()) {
+            toast("Tap photos or videos to select them first.");
+            return;
+        }
+        review(files, hide);
+    }
+
+    @Override void onFilesChanged() {
+        grid.clearSelection();
+        refresh();
+    }
+
+    private void selectionChanged() {
+        List<MediaItem> files = grid.selection();
+        actions.count(files.size());
+        if (files.isEmpty()) {
+            if (search.getParent() == null) {
+                if (search.length() > 0) showSearch();
+                else homeBar();
+            }
+            return;
+        }
+        if (search.getParent() != null)
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(), 0);
+        header.removeAllViews();
+        header.addView(tool(R.drawable.close, "Clear selection", grid::clearSelection));
+        fill(header, single(files.size() + " selected", 20, TEXT));
+        if (files.size() == 1) {
+            header.addView(button("Info", R.drawable.scan, false, () -> inspect(files.get(0))));
+        }
+    }
+
     private void homeBar() {
         header.removeAllViews();
         if (selected != null) {
@@ -119,10 +156,14 @@ public final class MainActivity extends Screen {
         header.addView(tool(R.drawable.source, "Access and settings", this::sources));
     }
 
-    private void searchBar() {
+    private void showSearch() {
         header.removeAllViews();
         header.addView(tool(R.drawable.back, "Close search", this::endSearch));
         fill(header, search);
+    }
+
+    private void searchBar() {
+        showSearch();
         search.requestFocus();
         getSystemService(InputMethodManager.class).showSoftInput(search, 0);
     }
@@ -140,7 +181,7 @@ public final class MainActivity extends Screen {
             int color = tab == i ? MINT : MUTED;
             LinearLayout box = column();
             box.setGravity(Gravity.CENTER);
-            pad(box, 0, 9);
+            pad(box, 0, compact ? 0 : 9);
             ImageView icon = symbol(ICONS[i], color);
             if (tab == i) icon.setBackground(shape(SELECT, 18));
             pad(icon, 12, 4);
@@ -149,6 +190,7 @@ public final class MainActivity extends Screen {
             box.addView(label(TABS[i], 12, color), WRAP, WRAP);
             click(box, () -> {
                 if (dest == 3) {
+                    grid.clearSelection();
                     startActivity(new Intent(this, VaultActivity.class));
                     return;
                 }
@@ -172,7 +214,8 @@ public final class MainActivity extends Screen {
     }
 
     @Override public void onBackPressed() {
-        if (search.getParent() != null) endSearch();
+        if (!grid.selection().isEmpty()) grid.clearSelection();
+        else if (search.getParent() != null || search.length() != 0) endSearch();
         else if (selected != null) leaveGroup();
         else if (tab != 0) { tab = 0; navigation(); display(true); }
         else super.onBackPressed();
@@ -196,6 +239,7 @@ public final class MainActivity extends Screen {
                     if (stop.isCanceled()) return;
                     loading.setVisibility(View.INVISIBLE);
                     if (!same(index.items, updated.items)) {
+                        grid.clearSelection();
                         duplicates = null;
                         if (tab == 2) { selected = null; folder = null; }
                     }
@@ -204,7 +248,6 @@ public final class MainActivity extends Screen {
                         selected = new ArrayList<>();
                         for (MediaItem p : index.items) if (p.location().equals(folder)) selected.add(p);
                     }
-                    if (search.getParent() == null) homeBar();
                     display(false);
                 });
             } catch (OperationCanceledException ignored) {}
@@ -274,8 +317,11 @@ public final class MainActivity extends Screen {
             info = "No folders connected";
         if (albums && tab == 2 && duplicates != null)
             info = tiles.size() + " groups · " + (duplicates.unreadable + index.skipped) + " skipped\nTap Copies to rescan";
+        if (!albums && !tiles.isEmpty()) info += "\nTap to select · Hold for info";
         summary.setText(info);
         grid.display(tiles, albums, reset);
+        actions.bar.setVisibility(albums ? View.GONE : View.VISIBLE);
+        selectionChanged();
         ((View) empty.getParent()).setVisibility(tiles.isEmpty() ? View.VISIBLE : View.GONE);
         if (tiles.isEmpty()) emptyState();
     }
@@ -343,7 +389,7 @@ public final class MainActivity extends Screen {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        refresh();
+        if (code == ACCESS) refresh();
     }
 
     private void pick() {
@@ -390,7 +436,8 @@ public final class MainActivity extends Screen {
                 case 1 -> tree();
                 case 2 -> refresh();
                 case 3 -> disclaimer();
-                case 4 -> note("Finding files", "Pinch the library grid to zoom. Tap a file for its location and actions. "
+                case 4 -> note("Finding files", "Tap one or more files, then choose DELETE or HIDE. Tap again to deselect. "
+                        + "In the vault, select files to DELETE or UNHIDE. Hold a library tile for file details. Pinch to zoom. "
                         + "Use Inspect or share a file here from another app. If the picker hides the path, "
                         + "look for matching bytes in your library.\n\nAdd folders to check unindexed files, including "
                         + "visible thumbnail folders. Some hidden folders and private caches cannot be opened. "

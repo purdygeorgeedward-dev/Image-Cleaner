@@ -84,7 +84,7 @@ public class ScreenTest {
             assertNotNull(find(screen.root, "photo.jpg"));
             assertNotNull(find(screen.root, "Internal shared storage / DCIM/Camera/"));
             snapshot(screen, "inspector");
-            find(screen.root, "Remove file…").performClick();
+            find(screen.root, "DELETE").performClick();
             AlertDialog warning = ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(shadowOf(warning).getMessage().toString().contains(Screen.LIMITS));
             assertEquals("Trash", warning.getButton(DialogInterface.BUTTON_NEUTRAL).getText().toString());
@@ -192,6 +192,164 @@ public class ScreenTest {
             shadowOf(Looper.getMainLooper()).idle();
             settle(screen);
             assertNotNull(find(screen.root, "Inspect"));
+        }
+    }
+
+    private MainActivity openGallery(org.robolectric.android.controller.ActivityController<MainActivity> c)
+            throws Exception {
+        MainActivity screen = c.setup().get();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        settle(screen);
+        return screen;
+    }
+
+    @Test public void selectThenDeleteOnlyCheckedFilesAndHandleRefusal() throws Exception {
+        LibraryTest.MediaProvider provider = Robolectric.setupContentProvider(
+                LibraryTest.MediaProvider.class, MediaStore.AUTHORITY);
+        try (var controller = Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity screen = openGallery(controller);
+            MediaGrid grid = grid(screen.root);
+            assertTrue(find(screen.root, "DELETE").isShown());
+            assertTrue(find(screen.root, "HIDE").isShown());
+            find(screen.root, "DELETE").performClick();
+            assertNull(provider.requested);
+            assertTrue(grid.selection().isEmpty());
+
+            grid.getChildAt(0).performClick();
+            grid.getChildAt(1).performClick();
+            settle(screen);
+            assertNull(shadowOf(screen).getNextStartedActivity());
+            assertTrue(grid.getChildAt(0).isSelected());
+            assertTrue(grid.getChildAt(1).isSelected());
+            assertEquals(2, grid.selection().size());
+            snapshot(screen, "selected");
+            find(screen.root, "DELETE (2)").performClick();
+            AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
+            String message = shadowOf(prompt).getMessage().toString();
+            assertTrue(message.contains("photo.jpg"));
+            assertTrue(message.contains("film.mp4"));
+            assertTrue(message.contains(Screen.LIMITS));
+            assertNull(provider.requested);
+            prompt.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            settle(screen);
+            assertNull(provider.requested);
+            assertEquals(2, grid.selection().size());
+
+            grid.getChildAt(0).performClick();
+            assertFalse(grid.getChildAt(0).isSelected());
+            assertEquals("film.mp4", grid.selection().get(0).name);
+            provider.deny = true;
+            find(screen.root, "DELETE (1)").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            settle(screen);
+            assertEquals("create_delete_request", provider.method);
+            assertEquals(1, provider.requested.getItemCount());
+            assertEquals(grid.selection().get(0).uri, provider.requested.getItemAt(0).getUri());
+            assertTrue(shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString()
+                    .contains("could not request removal"));
+            assertEquals(1, grid.selection().size());
+        }
+    }
+
+    @Test public void multiSelectUsesAndroidConsentAndResetsAfterApproval() throws Exception {
+        LibraryTest.MediaProvider provider = Robolectric.setupContentProvider(
+                LibraryTest.MediaProvider.class, MediaStore.AUTHORITY);
+        try (var controller = Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity screen = openGallery(controller);
+            MediaGrid grid = grid(screen.root);
+            grid.getChildAt(0).performClick();
+            grid.getChildAt(1).performClick();
+            find(screen.root, "DELETE (2)").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            settle(screen);
+            assertEquals("create_delete_request", provider.method);
+            assertEquals(2, provider.requested.getItemCount());
+            for (int i = 0; i < 2; i++)
+                assertEquals(grid.selection().get(i).uri, provider.requested.getItemAt(i).getUri());
+            screen.onActivityResult(80, Activity.RESULT_CANCELED, null);
+            assertEquals(2, grid.selection().size());
+            find(screen.root, "DELETE (2)").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_NEUTRAL).performClick();
+            settle(screen);
+            assertEquals("create_trash_request", provider.method);
+            screen.onActivityResult(80, Activity.RESULT_OK, null);
+            settle(screen);
+            assertTrue(grid.selection().isEmpty());
+            assertTrue(find(screen.root, "DELETE").isShown());
+        }
+    }
+
+    @Test public void cancelHideAndChangeTabsClearsSelection() throws Exception {
+        LibraryTest.MediaProvider provider = Robolectric.setupContentProvider(
+                LibraryTest.MediaProvider.class, MediaStore.AUTHORITY);
+        try (var controller = Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity screen = openGallery(controller);
+            MediaGrid grid = grid(screen.root);
+            grid.getChildAt(0).performClick();
+            assertNotNull(find(screen.root, "Info"));
+            find(screen.root, "HIDE").performClick();
+            AlertDialog hide = ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(shadowOf(hide).getMessage().toString().contains("photo.jpg"));
+            assertFalse(shadowOf(hide).getMessage().toString().contains("film.mp4"));
+            hide.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            settle(screen);
+            assertNull(provider.requested);
+            ((View)find(screen.root, "Folders").getParent()).performClick();
+            settle(screen);
+            assertTrue(grid.selection().isEmpty());
+            assertFalse(find(screen.root, "DELETE").isShown());
+            grid.getChildAt(0).performClick();
+            settle(screen);
+            assertTrue(find(screen.root, "DELETE").isShown());
+            assertTrue(grid.selection().isEmpty());
+        }
+    }
+
+    @Test public void readOnlyInspectorOffersMatchesInsteadOfDeletion() throws Exception {
+        LibraryTest.MediaProvider provider = Robolectric.setupContentProvider(
+                LibraryTest.MediaProvider.class, MediaStore.AUTHORITY);
+        Intent i = new Intent(RuntimeEnvironment.getApplication(), InspectActivity.class)
+                .setData(Uri.parse("content://media/picker/0/authority/media/12"));
+        try (var controller = Robolectric.buildActivity(InspectActivity.class, i).setup()) {
+            InspectActivity screen = controller.get();
+            settle(screen);
+            find(screen.root, "DELETE").performClick();
+            AlertDialog readOnly = ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("Find matches", readOnly.getButton(DialogInterface.BUTTON_POSITIVE).getText().toString());
+            assertNull(provider.requested);
+        }
+    }
+
+    @Test public void selectVaultFilesBeforeUnhideOrDelete() throws Exception {
+        try (var controller = Robolectric.buildActivity(VaultActivity.class).setup()) {
+            VaultActivity screen = controller.get();
+            // Synthetic entries exercise the unlocked layout without using the device Keystore.
+            org.robolectric.util.ReflectionHelpers.setField(screen, "unlocked", true);
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(screen, "render",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(java.util.List.class,
+                            java.util.List.of(new Vault.Entry("a", "sky.jpg", "image/jpeg", 128),
+                                    new Vault.Entry("b", "river.mp4", "video/mp4", 256))));
+            ((View)find(screen.root, "sky.jpg").getParent().getParent()).performClick();
+            settle(screen);
+            snapshot(screen, "vault-selection");
+            assertNull(find(screen.root, "HIDE"));
+            find(screen.root, "UNHIDE").performClick();
+            AlertDialog move = ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(shadowOf(move).getMessage().toString().contains("sky.jpg"));
+            assertFalse(shadowOf(move).getMessage().toString().contains("river.mp4"));
+            move.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            settle(screen);
+            ((View)find(screen.root, "river.mp4").getParent().getParent()).performClick();
+            find(screen.root, "DELETE (2)").performClick();
+            AlertDialog remove = ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(shadowOf(remove).getMessage().toString().contains("river.mp4"));
+            assertTrue(shadowOf(remove).getMessage().toString().contains("sky.jpg"));
+            remove.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            settle(screen);
+            find(screen.root, "Lock now").performClick();
+            assertFalse(find(screen.root, "UNHIDE").isShown());
+            assertNull(find(screen.root, "sky.jpg"));
         }
     }
 }

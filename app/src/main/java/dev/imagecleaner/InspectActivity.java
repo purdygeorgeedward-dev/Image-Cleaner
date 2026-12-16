@@ -13,35 +13,44 @@ import java.io.*;
 import java.text.DateFormat;
 import java.util.*;
 
-public final class InspectActivity extends Screen {
-    private static final int LOCATION = 11, DELETE = 12, TRASH = 13;
+public final class InspectActivity extends MediaScreen {
+    private static final int LOCATION = 11;
     private MediaItem item;
     private LinearLayout body;
     private Viewer viewer;
+    private FileActions actions;
     private String pendingHash;
     private ThumbnailCheck.Reference reference;
     private boolean removed, trashed;
 
     // Keep a post-removal check through rotation, without saving file details to disk.
     private record Removal(MediaItem target, String hash, ThumbnailCheck.Reference preview,
-                           boolean removed, boolean trashed) {}
+                           boolean trashed) {}
 
     @Override public Object onRetainNonConfigurationInstance() {
-        return pendingHash == null ? null : new Removal(item, pendingHash, reference, removed, trashed);
+        return removed ? new Removal(item, pendingHash, reference, trashed)
+                : super.onRetainNonConfigurationInstance();
     }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         title("File inspector").addView(tool(R.drawable.shield, "Deletion limits", this::disclaimer));
         body = scroll();
+        actions = new FileActions(this, false, () -> review(List.of(item), false),
+                () -> review(List.of(item), true));
+        actions.bar.setVisibility(View.GONE);
         Uri uri = getIntent().getData();
         if (uri == null || !"content".equals(uri.getScheme())) { finish(); return; }
+        if (getLastNonConfigurationInstance() instanceof Request request) {
+            item = request.items().get(0);
+            render();
+            return;
+        }
         if (getLastNonConfigurationInstance() instanceof Removal prior) {
             item = prior.target;
             pendingHash = prior.hash;
             reference = prior.preview;
-            if (prior.removed) report(prior.trashed);
-            else render();
+            report(prior.trashed);
             return;
         }
         body.addView(label("Reading file…", 17, MUTED));
@@ -72,6 +81,7 @@ public final class InspectActivity extends Screen {
     }
 
     private void render() {
+        actions.bar.setVisibility(View.VISIBLE);
         body.removeAllViews();
         FrameLayout preview = new FrameLayout(this);
         preview.setBackground(shape(PANEL, 20));
@@ -109,19 +119,14 @@ public final class InspectActivity extends Screen {
         thumbnails.setVisibility(View.GONE);
         body.addView(thumbnails);
         gap(body, 9);
-        body.addView(button("Save to vault", R.drawable.vault, false, this::save));
         if (!item.video()) {
-            gap(body, 9);
             body.addView(button("Compress a copy", R.drawable.inward, false, this::compress));
         }
-        if (item.media() || item.canDeleteDocument) {
-            gap(body, 9);
-            TextView delete = button("Remove file…", R.drawable.trash, false, () -> removal(null));
-            delete.setTextColor(RED);
-            body.addView(delete);
-        } else {
+        if (!item.media() && !item.canDeleteDocument) {
             gap(body, 10);
-            body.addView(label("Read-only here. Delete in the source app or inspect a matching library file.", 14, MUTED));
+            body.addView(label("Read-only here. Find a library match or use the source app to remove it.", 14, MUTED));
+            gap(body, 9);
+            body.addView(button("Encrypt a copy", R.drawable.vault, false, this::copyReadOnly));
         }
         section(body, "SOURCE");
         field(body, "Provider", item.uri.getAuthority());
@@ -169,7 +174,6 @@ public final class InspectActivity extends Screen {
         });
     }
 
-    private boolean saving;
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == 14 && item != null) {
@@ -178,37 +182,22 @@ public final class InspectActivity extends Screen {
         }
         if (code != LOCATION || item == null) return;
         if (library.granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) render();
-        if (saving) {
-            saving = false;
-            if (library.granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) save();
-            else note("Original kept", "Android may redact metadata without this permission. "
-                    + "To preserve the original, no vault transfer was started.");
-        }
     }
 
-    private void save() {
-        if (item.media() && !library.granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
-            confirm("Preserve original metadata?", "Android may hide location metadata. "
-                    + "Allow access to original media before encrypting this library file.", "Request access", () -> {
-                saving = true;
-                requestPermissions(new String[]{Manifest.permission.ACCESS_MEDIA_LOCATION}, LOCATION);
-            });
-            return;
-        }
-        confirm("Save encrypted copy?", (item.media() ? "Android will be asked for original bytes. "
-                : "Only the version this provider shares can be preserved. It may differ from the original. ")
-                + "The public file stays in place until separately removed.\n\n" + Vault.WARNING,
+    private void copyReadOnly() {
+        confirm("Save encrypted copy?", "This provider may share a different version. "
+                + "The original will stay visible.\n\n" + Vault.WARNING,
                 "Encrypt", () -> unlock(() -> task("Encrypting and verifying…", false, stop -> {
-                    try (InputStream source = library.open(Metadata.source(library, item))) {
+                    try (InputStream source = library.open(item.uri)) {
                         return new Vault(this).store(item.name, item.mime, item.size, source);
                     }
-                }, digest -> {
-                    String message = "The saved bytes passed a SHA-256 check. The public file is still visible. "
-                            + "Check the vault copy before deleting anything irreplaceable.";
-                    if (item.media()) confirm("Encrypted copy verified", message, "Review removal",
-                            () -> removal(Base64.getEncoder().encodeToString(digest)));
-                    else note("Encrypted copy verified", message);
-                })));
+                }, digest -> note("Encrypted copy verified", "The public file is still visible."))));
+    }
+
+    @Override void readOnly(MediaItem p) {
+        confirm("Read-only file", "This provider does not allow removal here. Find a matching library "
+                + "file to review, or use the source app. No files have been changed.",
+                "Find matches", () -> find(null, false));
     }
 
     private void compress() {
@@ -249,57 +238,26 @@ public final class InspectActivity extends Screen {
                                 Copies.digest().digest(bytes)), this::inspect)));
     }
 
-    private void removal(String expected) {
-        AlertDialog.Builder options = dialog("Remove this file?")
-                .setMessage(item.name + "\n" + item.location() + "\n\n" + LIMITS + "\n\n"
-                        + (item.media() ? "Delete bypasses the media trash. Trash may allow recovery."
-                        : "Your provider controls retention and may also delete the remote original."))
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton(item.media() ? "Delete now" : "Delete", (d,i) -> prepare(false, expected));
-        if (item.media()) options.setNeutralButton("Trash", (d,i) -> prepare(true, expected));
-        AlertDialog alert = show(options);
-        alert.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
+    @Override boolean checkCopies() { return true; }
+
+    @Override void onFilesChanged() {
+        actions.bar.setVisibility(View.GONE);
     }
 
-    private void prepare(boolean trash, String expected) {
-        task("Checking file before removal…", true, stop -> {
-            if (expected != null) {
-                String now = Copies.hash(library.open(Metadata.source(library, item)), stop);
-                if (!expected.equals(now)) throw new UserError("File differs from the encrypted copy. Original kept.");
-            }
-            return Copies.hash(library.open(item.uri), stop);
-        }, hash -> {
-            pendingHash = hash;
-            if (item.media()) {
-                try {
-                    PendingIntent intent = trash ? MediaStore.createTrashRequest(library.resolver, List.of(item.uri), true)
-                            : MediaStore.createDeleteRequest(library.resolver, List.of(item.uri));
-                    startIntentSenderForResult(intent.getIntentSender(), trash ? TRASH : DELETE, null, 0, 0, 0);
-                } catch (Exception e) {
-                    note("Request unavailable", "Android could not request removal. Try the source app.");
-                }
-            } else if (item.canDeleteDocument) {
-                task("Requesting deletion…", false, stop -> DocumentsContract.deleteDocument(
-                        library.resolver, item.uri), ok -> {
-                    if (ok) report(false);
-                    else note("Not confirmed", "The provider did not confirm removal.");
-                });
-            }
-        });
-    }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request != DELETE && request != TRASH) return;
-        if (result != RESULT_OK) { toast("Removal not confirmed"); return; }
-        if (item == null) {
-            note("Request accepted", "Android accepted the request. Recheck your library.\n\n" + LIMITS);
+    @Override void completed(Request request, int failed) {
+        if (failed > 0) {
+            note("Removal unconfirmed", (request.hide() ? "A vault copy was saved. " : "")
+                    + "Check the public file in the source app.");
             return;
         }
-        report(request == TRASH);
+        item = request.items().get(0);
+        pendingHash = request.fingerprint();
+        report(request.trash());
+        if (request.hide()) toast("Moved to vault");
     }
 
     private void report(boolean trash) {
+        actions.bar.setVisibility(View.GONE);
         removed = true;
         trashed = trash;
         body.removeAllViews();

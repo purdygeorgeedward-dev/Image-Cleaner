@@ -91,6 +91,17 @@ final class Vault {
         }
     }
 
+    void unhide(Library library, Entry entry) throws Exception {
+        try (SealedFile file = open(entry.id())) {
+            android.net.Uri output = Exports.publish(library, file.name, file.mime, file.stream(), file.digest());
+            // Check again after clearing IS_PENDING before giving up the private key.
+            String published = Copies.hash(library.open(output), new android.os.CancellationSignal());
+            if (!published.equals(Base64.getEncoder().encodeToString(file.digest())))
+                throw new IOException("Public file could not be verified. Vault copy retained.");
+        }
+        destroy(entry.id());
+    }
+
     void destroy(String id) throws Exception {
         File data = file(id);
         store.deleteEntry(PREFIX + id);

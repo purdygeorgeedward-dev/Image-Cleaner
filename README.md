@@ -1,12 +1,23 @@
 # Image Cleaner
 
-[Download the signed Android preview APK](https://github.com/purdygeorgeedward-dev/Image-Cleaner/releases/download/v0.1.0-preview/Image-Cleaner-0.1.0-preview.apk) · [Release notes and checksum](https://github.com/purdygeorgeedward-dev/Image-Cleaner/releases/tag/v0.1.0-preview)
+[Download the signed Android preview APK](https://github.com/purdygeorgeedward-dev/Image-Cleaner/releases/download/v0.2.0-preview/Image-Cleaner-0.2.0-preview.apk) · [Release notes and checksum](https://github.com/purdygeorgeedward-dev/Image-Cleaner/releases/tag/v0.2.0-preview)
 
 An Android 11+ gallery for finding photos and videos, understanding where they came from, checking for copies and deciding what to keep. This is an early preview. Test with disposable files first and keep an independent backup of anything important.
 
 > **Deletion disclaimer**
 >
 > Deletion can be permanent and may propagate to synced devices. Image Cleaner cannot guarantee complete erasure. Private app caches, system thumbnails, edited versions, messages, cloud backups, trash and flash storage remnants can survive. A missing listing can also mean access was revoked. An empty search only describes the files Android and your providers exposed.
+
+## Select files first
+
+Tap one or more tiles in the library. Checkmarks show the selected files. Tap a checked tile to deselect it, or tap the X to clear the selection. The actions stay at the bottom while you scroll.
+
+| Where | What to tap |
+| --- | --- |
+| Library or an open folder or copy group | **DELETE** or **HIDE** |
+| Unlocked vault | **DELETE** or **UNHIDE** |
+
+Hold a tile or select one file and tap **Info** to see its details. To upgrade from 0.1.0, install the signed update over your existing copy. Uninstalling can destroy your vault.
 
 ## Find a file from an upload dialog
 
@@ -19,10 +30,11 @@ Pinch the grid to change the number of columns. Search names, folders, formats a
 
 ## Remove or protect a file
 
-- **Remove file** offers Android trash or a direct deletion request for media library items. Android may prompt again. Writable documents use the provider's delete action, which can affect a cloud original. Read-only selections must be removed through the source app or an accessible library entry.
-- **Check remaining files** uses the pre-removal digest held in memory. **Check for thumbnails** compares brightness patterns and average colour in small images up to 512 KiB and files matching “thumb”. It uses one representative frame for a video. Suggestions can be wrong or incomplete. Open each result to review it. No match is removed automatically.
-- **Save to vault** encrypts the bytes delivered by the provider. For shared library files the app requests original metadata access first. It decrypts and checks the staged file against the source digest before committing it. Check the encrypted copy in **Vault** before removing a public original. Trash can still show a recoverable copy.
-- **Vault** requires the device PIN, pattern or password. View images or play videos inside the vault. **Restore** creates a verified public copy in Pictures/Image Cleaner or Movies/Image Cleaner. Other apps may sync that copy. **Destroy** removes an individual vault key and its encrypted file. It does not affect other copies.
+- **DELETE** asks for confirmation and offers Android trash or a direct deletion request for media library items. Android may prompt again. Writable documents use the provider's delete action, which can affect a cloud original. Read-only selections must be removed through the source app or an accessible library entry.
+- After deleting through the file inspector, **Check remaining files** uses the pre-removal digest held in memory. **Check for thumbnails** compares brightness patterns and average colour in small images up to 512 KiB and files matching “thumb”. It uses one representative frame for a video. Suggestions can be wrong or incomplete. Open each result to review it. No match is removed automatically.
+- **HIDE** encrypts the supplied files in the device vault. For shared library files the app requests original metadata access. It checks each encrypted file and rechecks the public originals before requesting removal. Confirm the Android removal prompt to finish hiding. If you cancel, public originals remain visible and completed vault copies stay encrypted.
+- **UNHIDE** publishes selected files in Pictures/Image Cleaner or Movies/Image Cleaner. These folders may sync to other devices. The app verifies the public bytes before removing each corresponding vault copy.
+- **DELETE** in the vault permanently removes the selected files and their encryption keys. It leaves any public copies alone.
 - **Compress a copy** makes a new JPEG, with an adjustable quality setting and maximum edge of 2560 pixels. Review the size before saving publicly or to the vault. Transparency is flattened onto white. Animation, motion and original metadata are lost. Video vault transfers preserve the supplied bytes. This version does not transcode video.
 
 ## Privacy and recovery

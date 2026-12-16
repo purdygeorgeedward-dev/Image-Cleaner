@@ -67,6 +67,21 @@ public class LibraryTest {
 
     public static final class MediaProvider extends ContentProvider {
         File source;
+        ClipData requested;
+        String method;
+        boolean deny;
+
+        @Override public Bundle call(String name, String arg, Bundle extras) {
+            if (!name.equals("create_delete_request") && !name.equals("create_trash_request"))
+                return super.call(name, arg, extras);
+            requested = extras.getParcelable("clip_data");
+            method = name;
+            if (deny) throw new SecurityException("No grant");
+            Bundle response = new Bundle();
+            response.putParcelable("result", android.app.PendingIntent.getActivity(getContext(), 0,
+                    new Intent("dev.imagecleaner.TEST_REQUEST"), android.app.PendingIntent.FLAG_IMMUTABLE));
+            return response;
+        }
         @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
             if (source == null) throw new FileNotFoundException();
             return ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY);

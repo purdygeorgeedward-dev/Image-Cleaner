@@ -1,5 +1,6 @@
 package dev.imagecleaner;
 
+import android.net.Uri;
 import android.view.*;
 import android.widget.*;
 import androidx.recyclerview.widget.*;
@@ -13,13 +14,16 @@ final class MediaGrid extends RecyclerView {
     private final Preview preview;
     private final ScaleGestureDetector detector;
     private List<Tile> tiles = List.of();
+    private final Map<Uri, MediaItem> marked = new LinkedHashMap<>();
+    private final Runnable changed;
     private boolean pinching, albums, paused;
     private float scale;
     private int columns;
 
-    MediaGrid(Screen screen) {
+    MediaGrid(Screen screen, Runnable changed) {
         super(screen);
         this.screen = screen;
+        this.changed = changed;
         columns = screen.getPreferences(0).getInt("columns", 3);
         layout = new GridLayoutManager(screen, columns);
         preview = new Preview(screen.library);
@@ -71,7 +75,27 @@ final class MediaGrid extends RecyclerView {
         return pinching || super.dispatchTouchEvent(event);
     }
 
+    List<MediaItem> selection() { return List.copyOf(marked.values()); }
+
+    void clearSelection() {
+        if (marked.isEmpty()) return;
+        marked.clear();
+        getAdapter().notifyItemRangeChanged(0, tiles.size(), "selection");
+        changed.run();
+    }
+
+    private void toggle(Cell cell) {
+        int position = cell.getBindingAdapterPosition();
+        if (position == NO_POSITION || albums) return;
+        MediaItem p = tiles.get(position).item;
+        if (marked.remove(p.uri) == null) marked.put(p.uri, p);
+        cell.mark(marked.containsKey(p.uri));
+        changed.run();
+    }
+
     void display(List<Tile> data, boolean albums, boolean reset) {
+        // Never carry a selection into a different group, filter, or changed library.
+        if (reset || albums) marked.clear();
         this.albums = albums;
         int oldSize = tiles.size();
         tiles = data;
@@ -105,6 +129,14 @@ final class MediaGrid extends RecyclerView {
         final TextView subtitle = screen.single("", 12, Screen.TEXT);
         final ImageView play = screen.symbol(R.drawable.play, Screen.TEXT);
         final LinearLayout labels = screen.column();
+        final ImageView tick = screen.symbol(R.drawable.check, Screen.INK);
+        final View border = new View(screen);
+
+        void mark(boolean on) {
+            itemView.setSelected(on);
+            tick.setVisibility(on ? VISIBLE : GONE);
+            border.setVisibility(on ? VISIBLE : GONE);
+        }
 
         Cell(FrameLayout frame) {
             super(frame);
@@ -123,6 +155,15 @@ final class MediaGrid extends RecyclerView {
             screen.pad(play, 3, 3);
             frame.addView(play, new FrameLayout.LayoutParams(screen.dp(24), screen.dp(24),
                     Gravity.END | Gravity.TOP));
+            var outline = screen.shape(0x22101517, 8);
+            outline.setStroke(screen.dp(3), Screen.MINT);
+            border.setBackground(outline);
+            frame.addView(border, Screen.MATCH, Screen.MATCH);
+            tick.setBackground(screen.shape(Screen.MINT, 14));
+            screen.pad(tick, 4, 4);
+            var badge = new FrameLayout.LayoutParams(screen.dp(26), screen.dp(26), Gravity.START | Gravity.TOP);
+            badge.setMargins(screen.dp(4), screen.dp(4), screen.dp(4), 0);
+            frame.addView(tick, badge);
         }
     }
 
@@ -143,9 +184,19 @@ final class MediaGrid extends RecyclerView {
             cell.labels.setVisibility(albums || columns <= 2 ? VISIBLE : GONE);
             cell.play.setVisibility(tile.item.video() ? VISIBLE : GONE);
             cell.itemView.setContentDescription(tile.title + ", " + tile.subtitle);
-            screen.click(cell.itemView, tile.open);
+            cell.mark(!albums && marked.containsKey(tile.item.uri));
+            screen.click(cell.itemView, albums ? tile.open : () -> toggle(cell));
+            cell.itemView.setOnLongClickListener(albums ? null : v -> {
+                tile.open.run();
+                return true;
+            });
+            cell.itemView.setLongClickable(!albums);
             if (paused) preview.clear(cell.image);
             else preview.show(cell.image, tile.item, albums || columns <= 2 ? 640 : 320);
+        }
+        @Override public void onBindViewHolder(Cell cell, int i, List<Object> payloads) {
+            if (payloads.isEmpty()) onBindViewHolder(cell, i);
+            else cell.mark(!albums && marked.containsKey(tiles.get(i).item.uri));
         }
         @Override public int getItemCount() { return tiles.size(); }
         @Override public void onViewRecycled(Cell cell) { preview.clear(cell.image); }
