@@ -223,6 +223,11 @@ public class ScreenTest {
             assertTrue(grid.getChildAt(0).isSelected());
             assertTrue(grid.getChildAt(1).isSelected());
             assertEquals(2, grid.selection().size());
+            assertTrue(grid.getChildAt(0).performLongClick());
+            Intent info = shadowOf(screen).getNextStartedActivity();
+            assertEquals(InspectActivity.class.getName(), info.getComponent().getClassName());
+            assertEquals(grid.selection().get(0).uri, info.getData());
+            assertEquals(2, grid.selection().size());
             snapshot(screen, "selected");
             find(screen.root, "DELETE (2)").performClick();
             AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
@@ -230,6 +235,7 @@ public class ScreenTest {
             assertTrue(message.contains("photo.jpg"));
             assertTrue(message.contains("film.mp4"));
             assertTrue(message.contains(Screen.LIMITS));
+            assertTrue(message.contains("permanently removes the selected local files without moving them to Trash"));
             assertNull(provider.requested);
             prompt.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
             settle(screen);
@@ -289,6 +295,7 @@ public class ScreenTest {
             grid.getChildAt(0).performClick();
             assertNotNull(find(screen.root, "Info"));
             find(screen.root, "HIDE").performClick();
+            shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
             AlertDialog hide = ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(shadowOf(hide).getMessage().toString().contains("photo.jpg"));
             assertFalse(shadowOf(hide).getMessage().toString().contains("film.mp4"));
@@ -303,6 +310,32 @@ public class ScreenTest {
             settle(screen);
             assertTrue(find(screen.root, "DELETE").isShown());
             assertTrue(grid.selection().isEmpty());
+        }
+    }
+
+    @Test public void zipRouteOffersArchivesWithoutStartingRemoval() throws Exception {
+        LibraryTest.MediaProvider provider = Robolectric.setupContentProvider(
+                LibraryTest.MediaProvider.class, MediaStore.AUTHORITY);
+        try (var controller = Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity screen = openGallery(controller);
+            MediaGrid grid = grid(screen.root);
+            grid.getChildAt(0).performClick();
+            grid.getChildAt(1).performClick();
+            find(screen.root, "HIDE").performClick();
+            shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0);
+            AlertDialog zip = ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(shadowOf(zip).getMessage().toString().contains("2 selected items"));
+            assertTrue(shadowOf(zip).getMessage().toString().contains("Originals stay in place"));
+            assertNull(provider.requested);
+            zip.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            grid.clearSelection();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(screen, "sources");
+            shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(6);
+            Intent intent = shadowOf(screen).getNextStartedActivityForResult().intent;
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.getAction());
+            assertTrue(java.util.Arrays.asList(intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
+                    .contains("application/zip"));
+            assertNull(provider.requested);
         }
     }
 

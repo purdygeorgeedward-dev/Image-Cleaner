@@ -1,5 +1,6 @@
 package dev.imagecleaner;
 
+import android.app.AlertDialog;
 import android.content.*;
 import android.net.Uri;
 import android.os.*;
@@ -9,9 +10,11 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
 import java.util.*;
+import java.io.IOException;
+import java.util.function.Consumer;
 
 public final class MainActivity extends MediaScreen {
-    private static final int PICK = 20, TREE = 21, ACCESS = 22;
+    private static final int PICK = 20, TREE = 21, ACCESS = 22, ZIP_PICK = 23;
     private static final String[] TABS = {"Library", "Folders", "Copies", "Vault"};
     private static final int[] ICONS = {R.drawable.gallery, R.drawable.folder,
             R.drawable.copies, R.drawable.vault};
@@ -111,7 +114,103 @@ public final class MainActivity extends MediaScreen {
             toast("Tap photos or videos to select them first.");
             return;
         }
-        review(files, hide);
+        if (!hide) {
+            review(files, false);
+            return;
+        }
+        List<MediaItem> snapshot = List.copyOf(files);
+        show(dialog("Hide or compress").setItems(
+                new String[]{"Save password-protected ZIP", "Move to device vault"}, (d, i) -> {
+                    if (i == 0) exportZip(snapshot);
+                    else review(snapshot, true);
+                }));
+    }
+
+    private void openZip() {
+        launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                        new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"}),
+                ZIP_PICK);
+    }
+
+    private void exportZip(List<MediaItem> files) {
+        passwordDialog("Save password-protected ZIP",
+                "Archive " + files.size() + (files.size() == 1 ? " selected item" : " selected items")
+                        + " in " + ZipArchives.LOCATION + ". Originals stay in place. "
+                        + "The password protects file contents, not ZIP entry names. Image Cleaner will not save it.",
+                "Save ZIP", true, password -> task("Creating password-protected ZIP…", false, stop -> {
+                    try {
+                        return ZipArchives.export(library, files, password);
+                    } catch (IOException | SecurityException e) {
+                        throw new UserError("Could not save the ZIP. Check file access and free space. Originals were not changed.");
+                    } finally {
+                        Arrays.fill(password, '\0');
+                    }
+                }, saved -> note("ZIP saved", ZipArchives.LOCATION + saved.name()
+                        + "\n\nOriginals were kept. Opening the files requires the ZIP password.")));
+    }
+
+    private void restoreZip(Uri uri) {
+        passwordDialog("Unhide from ZIP",
+                "Restore photos and videos to shared storage, where gallery and backup apps may see them. "
+                        + "The ZIP stays in place.",
+                "Restore files", false, password -> task("Restoring photos and videos…", false, stop -> {
+                    try {
+                        return ZipArchives.restore(library, uri, password);
+                    } catch (IOException | SecurityException e) {
+                        throw new UserError("Could not restore this ZIP. Check the password, archive and free space. The ZIP was kept.");
+                    } finally {
+                        Arrays.fill(password, '\0');
+                    }
+                }, files -> {
+                    refresh();
+                    note("ZIP restored", files.size() + (files.size() == 1 ? " item" : " items")
+                            + " restored to Pictures/Image Cleaner or Movies/Image Cleaner. The ZIP was kept.");
+                }));
+    }
+
+    private EditText zipPassword(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setSingleLine();
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        return field;
+    }
+
+    private void passwordDialog(String title, String message, String button, boolean newPassword,
+                                Consumer<char[]> accepted) {
+        if (current != null) return;
+        LinearLayout fields = column();
+        pad(fields, 24, 0);
+        EditText password = zipPassword("ZIP password");
+        fields.addView(password);
+        EditText repeat = newPassword ? zipPassword("Confirm password") : null;
+        if (repeat != null) fields.addView(repeat);
+        AlertDialog prompt = show(dialog(title).setMessage(message).setView(fields)
+                .setNegativeButton("Cancel", null).setPositiveButton(button, null));
+        prompt.setOnDismissListener(d -> {
+            password.getText().clear();
+            if (repeat != null) repeat.getText().clear();
+        });
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            Editable value = password.getText();
+            if (value.length() == 0) {
+                password.setError("Enter a password");
+                return;
+            }
+            if (repeat != null && !TextUtils.equals(value, repeat.getText())) {
+                repeat.setError("Passwords don’t match");
+                return;
+            }
+            char[] chars = new char[value.length()];
+            value.getChars(0, value.length(), chars, 0);
+            prompt.dismiss();
+            if (current == null) accepted.accept(chars);
+            else Arrays.fill(chars, '\0');
+        });
     }
 
     @Override void onFilesChanged() {
@@ -414,6 +513,7 @@ public final class MainActivity extends MediaScreen {
         super.onActivityResult(code, status, data);
         if (status != RESULT_OK || data == null || data.getData() == null) return;
         if (code == PICK) inspect(data.getData());
+        if (code == ZIP_PICK) restoreZip(data.getData());
         if (code == TREE) {
             try {
                 int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
@@ -428,7 +528,8 @@ public final class MainActivity extends MediaScreen {
     private void sources() {
         List<UriPermission> trees = library.trees();
         List<String> actions = new ArrayList<>(List.of("Choose media access", "Add a folder",
-                "Refresh library", "Privacy and deletion limits", "How to use Image Cleaner", "Android app settings"));
+                "Refresh library", "Privacy and deletion limits", "How to use Image Cleaner",
+                "Android app settings", "Unhide from ZIP"));
         for (UriPermission tree : trees) actions.add("Disconnect " + DocumentsContract.getTreeDocumentId(tree.getUri()));
         show(dialog("Access and settings").setItems(actions.toArray(new String[0]), (d, i) -> {
             switch (i) {
@@ -437,14 +538,16 @@ public final class MainActivity extends MediaScreen {
                 case 2 -> refresh();
                 case 3 -> disclaimer();
                 case 4 -> note("Finding files", "Tap one or more files, then choose DELETE or HIDE. Tap again to deselect. "
-                        + "In the vault, select files to DELETE or UNHIDE. Hold a library tile for file details. Pinch to zoom. "
+                        + "HIDE offers a password-protected ZIP or the device vault. Use Unhide from ZIP in Access and settings "
+                        + "or select files in the vault and tap UNHIDE. Hold a library tile for file details. Pinch to zoom. "
                         + "Use Inspect or share a file here from another app. If the picker hides the path, "
                         + "look for matching bytes in your library.\n\nAdd folders to check unindexed files, including "
                         + "visible thumbnail folders. Some hidden folders and private caches cannot be opened. "
                         + "Folder access lasts until disconnected. Remote providers can use data.");
                 case 5 -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                case 6 -> openZip();
                 default -> {
-                    UriPermission p = trees.get(i-6);
+                    UriPermission p = trees.get(i-7);
                     library.resolver.releasePersistableUriPermission(p.getUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION
                             | (p.isWritePermission() ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0));
                     refresh();

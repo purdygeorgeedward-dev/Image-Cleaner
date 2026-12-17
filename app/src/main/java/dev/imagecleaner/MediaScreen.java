@@ -62,7 +62,8 @@ abstract class MediaScreen extends Screen {
                     .append("If removal is canceled, the originals stay visible.\n\n")
                     .append(Vault.WARNING).append("\n\n");
         } else if (!documents) {
-            message.append("Delete now skips the media trash. Choose Trash for possible recovery.\n\n");
+            message.append("Delete now permanently removes the selected local files without moving them to Trash. ")
+                    .append("Choose Trash if you might want to recover them.\n\n");
         }
         if (documents) message.append("Your provider may remove a cloud original and sync the deletion. ")
                 .append("It may supply a different version of a file.\n\n");
